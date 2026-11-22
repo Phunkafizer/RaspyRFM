@@ -98,7 +98,7 @@ def _start_mdns_http(http_port):
             properties={
                 b"path": b"/",
                 b"rf_api": b"1",
-                b"model": b"rfm-gateway",
+                b"model": b"RaspyRFM",
             },
             server=f"{hostname}.local.",
         )

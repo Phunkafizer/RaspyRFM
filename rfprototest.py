@@ -8,7 +8,8 @@ install: pip install rf-protocols
 from raspyrfm import *
 from rf_protocols import ModulationType, RadioFrequencyCommand
 from rf_protocols.commands.kaku import KakuCommand
-from rf_protocols.commands.fs20 import FS20Command, FS20CommandType
+#from rf_protocols.commands.fs20 import FS20Command, FS20CommandType
+from rf_protocols.commands.pt2262 import PT2262Command, ITTristateCommand, BrennenstuhlRCS1000Command
 import time
 
 def send_command(cmd):
@@ -32,13 +33,13 @@ def send_command(cmd):
 	)
 
 	timings = cmd.get_raw_timings()
-	print("Pulsetrain:", timings)
+	print("Pulsetrain:", cmd.repeat_count, timings)
 
 	stream = bytearray()
 	current_byte = 0
 	bit_count = 0
 
-	for _ in range(6):
+	for _ in range(cmd.repeat_count):
 		for pulse in timings:
 		    num_bits = round(abs(pulse) / PULSEWIDTHUS)
 		    bit_val = 1 if pulse > 0 else 0
@@ -68,5 +69,22 @@ def send_command(cmd):
 #send_command(cmd)
 #time.sleep(2)
 
-cmd = FS20Command(housecode="11214213", address=4, command=FS20CommandType.DIM_UP, extension=16)
-send_command(cmd)
+#cmd = FS20Command(housecode="11214213", address=4, command=FS20CommandType.DIM_UP, extension=16)
+#send_command(cmd)
+
+commands = [
+	#ITTristateCommand(housecode="A", group=1, channel=1, onoff=False),
+	#ITTristateCommand(housecode="A", group=1, channel=1, onoff=True),
+	#ITTristateCommand(housecode="A", group=1, channel=2, onoff=False),
+	#ITTristateCommand(housecode="A", group=1, channel=2, onoff=True),
+	#ITTristateCommand(housecode="A", group=1, channel=3, onoff=False),
+	#ITTristateCommand(housecode="A", group=1, channel=3, onoff=True),
+	#ITTristateCommand(housecode="A", onoff=False),
+	#ITTristateCommand(housecode="A", onoff=True),
+	BrennenstuhlRCS1000Command(housecode="00000", channel=2, onoff=True),
+	#cmd = KakuCommand(id=12345, group=False, channel=1, on=True)
+]
+
+for command in commands:
+	send_command(command)
+	time.sleep(1)
