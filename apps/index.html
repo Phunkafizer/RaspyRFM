@@ -55,6 +55,20 @@
             padding: 0.5em;
         }
 
+        .sensorextra {
+            font-size: 0.72em;
+            color: #aaa;
+            margin-top: 4px;
+            padding-top: 3px;
+            border-top: 1px solid rgba(255, 255, 255, 0.12);
+            display: flex;
+            flex-wrap: wrap;
+            gap: 2px 8px;
+            line-height: 1.3;
+        }
+        .sensorextra span {
+            white-space: nowrap;
+        }
         .sensorsel {
             display: none;
         }
@@ -641,13 +655,26 @@
         dataCache = null,
         configCache = {};
 
+    function isEnergySensor(sensor) {
+        return sensor && (sensor["class"] === "energy" || ('P' in sensor) || ('E' in sensor)) && !('T' in sensor);
+    }
+
+    function formatWindDir(deg) {
+        if (typeof deg !== 'number' || isNaN(deg)) return '';
+        const dirs = ['N', 'NO', 'O', 'SO', 'S', 'SW', 'W', 'NW'];
+        return dirs[Math.round(((deg % 360) + 360) % 360 / 45) % 8];
+    }
+
     function drawDetails(sensor) {
-        function createMeasure(name, field, unit, tooltip = "", toFixed = null) {
+        function createMeasure(name, field, unit, tooltip = "", toFixed = null, formatter = null) {
             var v = "---";
-            if (sensor.hasOwnProperty(field)) {
-                v = sensor.hasOwnProperty(field) ? sensor[field] : "---";
-                if (toFixed)
-                    v = v.toFixed(toFixed)
+            if (sensor.hasOwnProperty(field) && sensor[field] !== null && sensor[field] !== undefined) {
+                v = sensor[field];
+                if (formatter) {
+                    v = formatter(v);
+                } else if (toFixed !== null && typeof v === "number") {
+                    v = v.toFixed(toFixed);
+                }
             }
             return $("<div>")
                 .addClass("col-4 col-sm-3 col-md-2 col-lg-1")
@@ -666,6 +693,26 @@
 
         let detdiv = $("#sensordetails");
         detdiv.empty();
+
+        if (isEnergySensor(sensor)) {
+            detdiv
+                .append(createMeasure("ID", "id", ""))
+                .append(createMeasure("Typ", "type", "", "Sensortyp"))
+                .append(createMeasure("Leistung", "P", "W", "Aktuelle Leistung", 1))
+                .append(createMeasure("P max", "Pmax", "W", "Maximale Leistung", 1))
+                .append(createMeasure("Energie", "E", "kWh", "Gesamtenergie", 2));
+            if ('U' in sensor)
+                detdiv.append(createMeasure("Spannung", "U", "V", "Netzspannung", 1));
+            if ('I' in sensor)
+                detdiv.append(createMeasure("Strom", "I", "A", "Stromstärke", 2));
+            if ('onState' in sensor)
+                detdiv.append(createMeasure("Status", "onState", "", "Verbraucher aktiv", null, function(b) { return b ? "AN" : "AUS"; }));
+            detdiv
+                .append(createMeasure("RSSI", "RSSI", "dBm", "Signalstärke"))
+                .append(createMeasure("FEI", "FEI", "kHz", "Frequenzabweichung"));
+            return;
+        }
+
         detdiv
             .append(createMeasure("ID", "id", ""))
             .append(createMeasure("T", "T", "°C", "Temperatur"))
@@ -683,6 +730,22 @@
             .append(createMeasure("SDD", "SVP", "hPa", "Sättingsdampfdruck", 1))
             .append(createMeasure("RSSI", "RSSI", "dBm", "Signalstärke"))
             .append(createMeasure("DD", "VP", "hPa", "Dampfdruck", 1));
+
+        // Additional Bresser 7-in-1 weather station values
+        if ('Vavg' in sensor)
+            detdiv.append(createMeasure("Wind", "Vavg", "m/s", "Windgeschwindigkeit (Durchschnitt)", 1));
+        if ('Vgust' in sensor)
+            detdiv.append(createMeasure("Böen", "Vgust", "m/s", "Windböen", 1));
+        if ('wDir' in sensor)
+            detdiv.append(createMeasure("Richtung", "wDir", "°", "Windrichtung", null, function(d) { return d + " " + formatWindDir(d); }));
+        if ('rain' in sensor)
+            detdiv.append(createMeasure("Regen", "rain", "mm", "Niederschlag gesamt", 1));
+        if ('Ev' in sensor)
+            detdiv.append(createMeasure("Helligkeit", "Ev", "lx", "Beleuchtungsstärke", 0));
+        if ('UVidx' in sensor)
+            detdiv.append(createMeasure("UV-Index", "UVidx", "", "UV-Index", 1));
+        if ('FEI' in sensor)
+            detdiv.append(createMeasure("FEI", "FEI", "kHz", "Frequenzabweichung"));
     }
 
     function drawChart(sensor) {
@@ -777,8 +840,52 @@
             rhChartData.rhVent = [];
 
             $.each(data["sensors"], function (idx, val) {
-                if ( !(('T' in val) || ('room' in val)) )
+                let energy = isEnergySensor(val);
+                if ( !(('T' in val) || ('room' in val) || ('Vavg' in val) || ('rain' in val) || ('Ev' in val) || energy) )
                     return true;
+
+                if (energy) {
+                    let pVal = 'P' in val ? Number(val["P"]).toFixed(1) : '---';
+                    let rightVal = '---';
+                    let rightUnit = 'kWh';
+                    if ('U' in val) {
+                        rightVal = Number(val["U"]).toFixed(0);
+                        rightUnit = 'V';
+                    } else if ('E' in val) {
+                        rightVal = Number(val["E"]).toFixed(1);
+                        rightUnit = 'kWh';
+                    }
+                    let title = 'room' in val ? val["room"] : ((val["type"] ? val["type"] + ' ' : '') + val["id"]);
+                    let onIconClass = val["onState"] ? 'material-icons text-success' : 'material-icons text-secondary';
+
+                    $("#sensorrow")
+                        .append($("<div>").addClass("sensorpanel col-6 col-sm-4 col-md-3 col-lg-2")
+                            .append($("<div>").addClass("sensor").data("id", val["id"]).data("values", val).data("index", idx)
+                                .append($("<div>").addClass("sensorheader d-flex justify-content-between")
+                                    .append($("<div>")
+                                        .addClass('sensortitle')
+                                        .text(title)
+                                    )
+                                    .append($("<div>")
+                                        .addClass('sensoricons')
+                                        .append($("<span>").addClass(onIconClass).text('bolt'))
+                                    )
+                                )
+                                .append($("<div>").addClass("measures d-flex")
+                                    .append($("<div>").addClass("measure flex-fill d-flex justify-content-between")
+                                        .append($("<span>").addClass("measurevalue").text(pVal))
+                                        .append($("<span>").addClass("measureunit").text("W"))
+                                    )
+                                    .append($("<div>").addClass("measure flex-fill d-flex justify-content-between")
+                                        .append($("<span>").addClass("measurevalue").text(rightVal))
+                                        .append($("<span>").addClass("measureunit").text(rightUnit))
+                                    )
+                                )
+                            )
+                        );
+                    return true;
+                }
+
                 let t = 'T' in val ? val["T"] : '---';
                 let rh = ('RH' in val) ? val["RH"] : '---';
                 let ah = ('AH' in val) ? val["AH"] : '---';
@@ -787,39 +894,55 @@
                 let ahRat = 'AHratio' in val ? val["AHratio"] : '---';
                 let ventdiff = 'RHvent' in val ? (val["RHvent"] - val["RH"]) : '';
 
+                let sensorCard = $("<div>").addClass("sensor").data("id", val["id"]).data("values", val).data("index", idx)
+                    .append($("<div>").addClass("sensorheader d-flex justify-content-between")
+                        .append($("<div>")
+                            .addClass('sensortitle')
+                            .text('room' in val ? val["room"] : val["id"])
+                        )
+                        .append($("<div>")
+                            .addClass('sensoricons')
+                            .append($("<span>").addClass('material-icons text-warning').text(val["batlo"] ? 'battery_alert' : ''))
+                            .append($("<span>").addClass('material-icons text-success').text(val["comfort"] == 'good' ? 'sentiment_satisfied' : ''))
+                            .append($("<span>").addClass('material-icons text-warning').text(val["comfort"] == 'moderate' ? 'sentiment_neutral' : ''))
+                            .append($("<span>").addClass('material-icons text-danger').text(val["comfort"] == 'bad' ? 'sentiment_very_dissatisfied' : ''))
+                            .append($("<span>").addClass('material-icons').text(val["window"] == 'open' ? 'cloud_queue' : ''))
+                            .append($("<span>").addClass('material-icons').text(val["window"] == 'close' ? 'cloud_off' : ''))
+                            .append($("<span>").addClass('material-icons text-warning').text(val["init"] ? 'fiber_new' : ''))
+                            .append($("<span>").addClass('material-icons text-danger').text(val["awStatus"] == 'high' ? 'grain' : ''))
+                        )
+                    )
+                    .append($("<div>").addClass("measures d-flex")
+                        .append($("<div>").addClass("measure flex-fill d-flex justify-content-between")
+                            .append($("<span>").addClass("measurevalue").addClass(tStatus).text(t))
+                            .append($("<span>").addClass("measureunit").text("°C"))
+                        )
+                        .append($("<div>").addClass("measure flex-fill d-flex justify-content-between")
+                            .append($("<span>").addClass("measurevalue").addClass(rhStatus).text(rh)
+                                .append($("<span>").addClass("trend").text(((ventdiff && (ventdiff >= 0)) ? "+" : "") + ventdiff))
+                            )
+                            .append($("<span>").addClass("measureunit").text("%"))
+                        )
+                    );
+
+                if (('Vavg' in val) || ('rain' in val) || ('Ev' in val) || ('UVidx' in val)) {
+                    let extraDiv = $("<div>").addClass("sensorextra");
+                    if ('Vavg' in val) {
+                        let wStr = val["Vavg"] + " m/s" + ('wDir' in val ? " " + formatWindDir(val["wDir"]) : "");
+                        extraDiv.append($("<span>").text("Wind: " + wStr));
+                    }
+                    if ('rain' in val)
+                        extraDiv.append($("<span>").text("Regen: " + val["rain"] + " mm"));
+                    if ('Ev' in val)
+                        extraDiv.append($("<span>").text(val["Ev"] + " lx"));
+                    if ('UVidx' in val)
+                        extraDiv.append($("<span>").text("UV " + val["UVidx"]));
+                    sensorCard.append(extraDiv);
+                }
+
                 $("#sensorrow")
                     .append($("<div>").addClass("sensorpanel col-6 col-sm-4 col-md-3 col-lg-2")
-                        .append($("<div>").addClass("sensor").data("id", val["id"]).data("values", val).data("index", idx)
-                            .append($("<div>").addClass("sensorheader d-flex justify-content-between")
-                                .append($("<div>")
-                                    .addClass('sensortitle')
-                                    .text('room' in val ? val["room"] : val["id"])
-                                )
-                                .append($("<div>")
-                                    .addClass('sensoricons')
-                                    .append($("<span>").addClass('material-icons text-warning').text(val["batlo"] ? 'battery_alert' : ''))
-                                    .append($("<span>").addClass('material-icons text-success').text(val["comfort"] == 'good' ? 'sentiment_satisfied' : ''))
-                                    .append($("<span>").addClass('material-icons text-warning').text(val["comfort"] == 'moderate' ? 'sentiment_neutral' : ''))
-                                    .append($("<span>").addClass('material-icons text-danger').text(val["comfort"] == 'bad' ? 'sentiment_very_dissatisfied' : ''))
-                                    .append($("<span>").addClass('material-icons').text(val["window"] == 'open' ? 'cloud_queue' : ''))
-                                    .append($("<span>").addClass('material-icons').text(val["window"] == 'close' ? 'cloud_off' : ''))
-                                    .append($("<span>").addClass('material-icons text-warning').text(val["init"] ? 'fiber_new' : ''))
-                                    .append($("<span>").addClass('material-icons text-danger').text(val["awStatus"] == 'high' ? 'grain' : ''))
-                                )
-                            )
-                            .append($("<div>").addClass("measures d-flex")
-                                .append($("<div>").addClass("measure flex-fill d-flex justify-content-between")
-                                    .append($("<span>").addClass("measurevalue").addClass(tStatus).text(t))
-                                    .append($("<span>").addClass("measureunit").text("°C"))
-                                )
-                                .append($("<div>").addClass("measure flex-fill d-flex justify-content-between")
-                                    .append($("<span>").addClass("measurevalue").addClass(rhStatus).text(rh)
-                                        .append($("<span>").addClass("trend").text(((ventdiff && (ventdiff >= 0)) ? "+" : "") + ventdiff))
-                                    )
-                                    .append($("<span>").addClass("measureunit").text("%"))
-                                )
-                            )
-                        )
+                        .append(sensorCard)
                     );
 
 
@@ -877,8 +1000,12 @@
                         var val = $(this).data("values");
                         detailId = ($(this).data("values").id);
                         detailIndex = $(this).data("index");
-                        drawDetails($(this).data("values"));
-                        drawChart(val);
+                        drawDetails(val);
+                        if (isEnergySensor(val)) {
+                            $("#myChart").closest(".sensorsel").hide();
+                        } else {
+                            drawChart(val);
+                        }
                     }
                 })
                 .each(function (index, element) {

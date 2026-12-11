@@ -169,7 +169,7 @@ def getCachePayload(id):
 
     if sensorConfig is not None:
         payload["room"] = sensorConfig["name"]
-        if 'tMax' in sensorConfig or 'tMin' in sensorConfig:
+        if ('T' in payload) and ('tMax' in sensorConfig or 'tMin' in sensorConfig):
             payload["tStatus"] = "ok"
 
             if ('tMax' in sensorConfig) and (payload["T"] > sensorConfig["tMax"]):
@@ -179,7 +179,7 @@ def getCachePayload(id):
                 payload["tStatus"] = "low"
 
         outPayload = getCachePayload(sensorConfig["idOutside"]) if 'idOutside' in sensorConfig else None
-        if outPayload:
+        if outPayload and ('T' in outPayload):
             payload["Toutside"] = outPayload["T"]
 
         if ('RH' in payload):
@@ -423,6 +423,8 @@ while 1:
 
         id = sensor.getId()
         payload["id"] = id
+        payload["type"] = sensor.getType()
+        payload["class"] = sensor.getClass()
 
     except Exception as e:
         print("EXCEPT!", e)

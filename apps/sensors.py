@@ -45,8 +45,11 @@ def bcdToInt(msg, numNibbles, startOdd = False):
         bitpos = 0
     result = 0
     while bitpos < numNibbles * 4:
+        nibble = (msg[bitpos // 8] >> (4 - (bitpos % 8))) & 0x0F
+        if nibble > 9:
+            return None
         result *= 10
-        result += msg[bitpos // 8] >> (4 - (bitpos % 8)) & 0x0F
+        result += nibble
         bitpos += 4
     return result
 
@@ -179,7 +182,7 @@ class BaseSensor:
         result = []
         for spec in self._discoverySpecs:
             field = spec['field']
-            if field not in values:
+            if field not in values or values[field][0] is None:
                 continue
 
             component = spec.get('component', 'sensor')
@@ -192,14 +195,14 @@ class BaseSensor:
                 'device': device,
                 'name': spec.get('name', field) + ' ' + roomLabel,
                 'unique_id': BaseSensor._joinUniqueId(nodePrefix, sensorType, fieldToken, idSlug),
-                'val_tpl': "{{ value_json['" + field + "'] }}"
+                'val_tpl': spec.get('val_tpl', "{{ value_json['" + field + "'] }}")
             }
 
+            if 'device_class' in spec:
+                msg['device_class'] = spec['device_class']
             if component == 'sensor':
                 if 'state_class' in spec:
                     msg['stat_cla'] = spec['state_class']
-                if 'device_class' in spec:
-                    msg['device_class'] = spec['device_class']
                 if 'unit_of_meas' in spec:
                     msg['unit_of_meas'] = spec['unit_of_meas']
 
@@ -238,19 +241,22 @@ class WeatherSensor(BaseSensor):
     _dbFields = ['T', 'RH', 'DEW', 'AH']
     _discoverySpecs = [
         {'field': 'T', 'name': 'T', 'device_class': 'temperature', 'unit_of_meas': '°C', 'state_class': 'measurement'},
-        {'field': 'RH', 'name': 'RH', 'device_class': 'humidity', 'unit_of_meas': '%', 'state_class': 'measurement'}
+        {'field': 'RH', 'name': 'RH', 'device_class': 'humidity', 'unit_of_meas': '%', 'state_class': 'measurement'},
+        {'field': 'batlo', 'name': 'Battery low', 'component': 'binary_sensor', 'device_class': 'battery', 'val_tpl': "{{ 'ON' if value_json['batlo'] else 'OFF' }}"}
     ]
 
     def _set(self, T, RH = None):
-        self._setField('T', T, '°C')
-        if RH:
+        if T is not None:
+            self._setField('T', T, '°C')
+        if RH is not None and RH > 0:
             self._setField('RH', RH, '%')
-            self._setCalc('AH', round(climatools.calcAH(T, RH), 1), 'g/m³')
-            self._setCalc('SVP', round(climatools.calcSVP(T), 1), 'hPa')
-            self._setCalc('VP', round(climatools.calcVP(T, RH), 1), 'hPa')
-            self._setCalc('DEW', climatools.calcDewPoint(T, RH), '°C')
-            self._setCalc('TH80', climatools.calcDewPoint(T, RH, False, 80), '°C')
-            self._setCalc('TH60', climatools.calcDewPoint(T, RH, False, 60), '°C')
+            if T is not None:
+                self._setCalc('AH', round(climatools.calcAH(T, RH), 1), 'g/m³')
+                self._setCalc('SVP', round(climatools.calcSVP(T), 1), 'hPa')
+                self._setCalc('VP', round(climatools.calcVP(T, RH), 1), 'hPa')
+                self._setCalc('DEW', climatools.calcDewPoint(T, RH), '°C')
+                self._setCalc('TH80', climatools.calcDewPoint(T, RH, False, 80), '°C')
+                self._setCalc('TH60', climatools.calcDewPoint(T, RH, False, 60), '°C')
 
 
 class EnergySensor(BaseSensor):
@@ -262,7 +268,7 @@ class EnergySensor(BaseSensor):
         {'field': 'U', 'name': 'Voltage', 'device_class': 'voltage', 'unit_of_meas': 'V', 'state_class': 'measurement'},
         {'field': 'I', 'name': 'Current', 'device_class': 'current', 'unit_of_meas': 'A', 'state_class': 'measurement'},
         {'field': 'E', 'name': 'Energy', 'device_class': 'energy', 'unit_of_meas': 'kWh', 'state_class': 'total_increasing'},
-        {'field': 'onState', 'name': 'On state', 'icon': 'mdi:power-plug'}
+        {'field': 'onState', 'name': 'On state', 'component': 'binary_sensor', 'device_class': 'power', 'icon': 'mdi:power-plug', 'val_tpl': "{{ 'ON' if value_json['onState'] else 'OFF' }}"}
     ]
 
     def _set(self, P, U, I, E):
@@ -324,21 +330,47 @@ class EMT7110(EnergySensor):
 
 class Bresser7in1(WeatherSensor):
     _dbFields = WeatherSensor._dbFields + ['Ev', 'Vavg', 'UVidx']
+    _discoverySpecs = WeatherSensor._discoverySpecs + [
+        {'field': 'Ev', 'name': 'Illuminance', 'device_class': 'illuminance', 'unit_of_meas': 'lx', 'state_class': 'measurement'},
+        {'field': 'rain', 'name': 'Rain', 'device_class': 'precipitation', 'unit_of_meas': 'mm', 'state_class': 'total_increasing'},
+        {'field': 'Vavg', 'name': 'Wind speed', 'device_class': 'wind_speed', 'unit_of_meas': 'm/s', 'state_class': 'measurement'},
+        {'field': 'Vgust', 'name': 'Wind gust', 'device_class': 'wind_speed', 'unit_of_meas': 'm/s', 'state_class': 'measurement'},
+        {'field': 'wDir', 'name': 'Wind direction', 'device_class': 'wind_direction', 'unit_of_meas': '°', 'state_class': 'measurement_angle', 'icon': 'mdi:compass'},
+        {'field': 'UVidx', 'name': 'UV index', 'state_class': 'measurement', 'icon': 'mdi:weather-sunny-alert'}
+    ]
     def __init__(self, msg, rssi, fei):
         id = f'{getInt(msg[2:4])}'
         BaseSensor.__init__(self, id, rssi, fei)
 
         temp_raw = bcdToInt(msg[14:16], 3)
-        temp_c = temp_raw * 0.1;
-        if temp_raw > 600:
-            temp_c = (temp_raw - 1000) / 10
-        self._set(round(temp_c, 1), bcdToInt(msg[16:17], 2))
-        self._setField('Ev', bcdToInt(msg[17:20], 6), 'lx')
-        self._setField('rain', bcdToInt(msg[10:13], 6) / 10, 'mm')
-        self._setField('Vgust', bcdToInt(msg[7:9], 3) / 10, 'm/s')
-        self._setField('Vavg', bcdToInt(msg[8:10], 3, True) / 10, 'm/s')
-        self._setField('wDir', bcdToInt(msg[4:6], 3), '°')
-        self._setField('UVidx', bcdToInt(msg[20:22], 3) / 10)
+        temp_c = None
+        if temp_raw is not None:
+            temp_c = temp_raw * 0.1
+            if temp_raw > 600:
+                temp_c = (temp_raw - 1000) / 10
+            temp_c = round(temp_c, 1)
+        rh_raw = bcdToInt(msg[16:17], 2)
+        if rh_raw is not None and (rh_raw < 0 or rh_raw > 100):
+            rh_raw = None
+        self._set(temp_c, rh_raw)
+        ev_raw = bcdToInt(msg[17:20], 6)
+        if ev_raw is not None:
+            self._setField('Ev', ev_raw, 'lx')
+        rain_raw = bcdToInt(msg[10:13], 6)
+        if rain_raw is not None:
+            self._setField('rain', rain_raw / 10, 'mm')
+        vgust_raw = bcdToInt(msg[7:9], 3)
+        if vgust_raw is not None:
+            self._setField('Vgust', vgust_raw / 10, 'm/s')
+        vavg_raw = bcdToInt(msg[8:10], 3, True)
+        if vavg_raw is not None:
+            self._setField('Vavg', vavg_raw / 10, 'm/s')
+        wdir_raw = bcdToInt(msg[4:6], 3)
+        if wdir_raw is not None:
+            self._setField('wDir', wdir_raw, '°')
+        uv_raw = bcdToInt(msg[20:22], 3)
+        if uv_raw is not None:
+            self._setField('UVidx', uv_raw / 10)
         flags = msg[15] & 0x0f
         self._setField('batlo', flags & 0x06 == 0x06)
 

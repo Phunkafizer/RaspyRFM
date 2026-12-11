@@ -81,7 +81,7 @@ commands = [
 	#ITTristateCommand(housecode="A", group=1, channel=3, onoff=True),
 	#ITTristateCommand(housecode="A", onoff=False),
 	#ITTristateCommand(housecode="A", onoff=True),
-	BrennenstuhlRCS1000Command(housecode="00000", channel=2, onoff=True),
+	BrennenstuhlRCS1000Command(housecode="01000", channel=1, onoff=True),
 	#cmd = KakuCommand(id=12345, group=False, channel=1, on=True)
 ]
 

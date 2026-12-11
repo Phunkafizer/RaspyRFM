@@ -9,6 +9,7 @@ import apiserver, time, os, shutil
 import traceback
 import socket
 import threading
+import queue
 import atexit
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -143,6 +144,53 @@ def _send_discovery_request(req):
 
 
 
+
+_rx_subscribers = set()
+_rx_subscribers_lock = threading.Lock()
+
+
+def _train_to_signed_timings(train):
+    timings = []
+    for idx, duration in enumerate(train):
+        us = abs(int(duration))
+        if us <= 0:
+            continue
+        timings.append(us if idx % 2 == 0 else -us)
+    return timings
+
+
+def _publish_rx_frame(train):
+    timings_us = _train_to_signed_timings(train)
+    if not timings_us:
+        return
+    event = {
+        "timings_us": timings_us,
+        "frequency_hz": int(round(args.frequency * 1_000_000)),
+        "modulation": "ook",
+    }
+    encoded = f"data: {json.dumps(event)}\n\n".encode("utf-8")
+    with _rx_subscribers_lock:
+        subscribers = list(_rx_subscribers)
+    for sub_q in subscribers:
+        try:
+            sub_q.put_nowait(encoded)
+        except queue.Full:
+            try:
+                sub_q.get_nowait()
+                sub_q.put_nowait(encoded)
+            except Exception:
+                pass
+
+
+def _frequency_ranges_for_args():
+    freq_hz = int(round(args.frequency * 1_000_000))
+    if 800_000_000 <= freq_hz <= 930_000_000:
+        return [[860_000_000, 870_000_000]]
+    if 300_000_000 <= freq_hz <= 330_000_000:
+        return [[310_000_000, 320_000_000]]
+    return [[430_000_000, 440_000_000]]
+
+
 class RfApiHandler(BaseHTTPRequestHandler):
     def _send_response(self, status, content_type, body_bytes):
         self.send_response(status)
@@ -168,6 +216,32 @@ class RfApiHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         return
 
+    def _handle_rx_stream(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Connection", "keep-alive")
+        self.end_headers()
+
+        sub_q = queue.Queue(maxsize=64)
+        with _rx_subscribers_lock:
+            _rx_subscribers.add(sub_q)
+        try:
+            self.wfile.write(b": connected\n\n")
+            self.wfile.flush()
+            while True:
+                try:
+                    chunk = sub_q.get(timeout=15.0)
+                except queue.Empty:
+                    chunk = b": keepalive\n\n"
+                self.wfile.write(chunk)
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+        finally:
+            with _rx_subscribers_lock:
+                _rx_subscribers.discard(sub_q)
+
     def do_GET(self):
         path = self.path.split("?", 1)[0]
         if path == "/":
@@ -176,10 +250,17 @@ class RfApiHandler(BaseHTTPRequestHandler):
         if path == "/api/rf/capabilities":
             payload = {
                 "device_name": "RaspyRFM 433 MHz RC Pulse Gateway",
-                "supported_frequency_ranges": [[430_000_000, 440_000_000]],
+                "supported_frequency_ranges": _frequency_ranges_for_args(),
                 "supported_modulations": ["ook"],
+                "supports_transmit": True,
+                "supports_receive": True,
+                "receive_frequency_hz": int(round(args.frequency * 1_000_000)),
+                "receive_stream_path": "/api/rf/receive",
             }
             self._send_json(200, payload)
+            return
+        if path == "/api/rf/receive":
+            self._handle_rx_stream()
             return
         self._send_json(404, {"ok": False, "error": "not_found"})
 
@@ -252,6 +333,11 @@ def _start_http_api_server(port):
 
 
 def rccb(dec, train):
+    if train:
+        try:
+            _publish_rx_frame(train)
+        except Exception as ex:
+            print("RX SSE publish failed:", repr(ex))
     payload = None
     if dec is None:
         payload = {"raw": train}
